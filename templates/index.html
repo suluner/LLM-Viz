@@ -1,0 +1,1539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM 模型结构可视化</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f0f2f5; height: 100vh; display: flex; }
+
+/* ===== Sidebar ===== */
+.sidebar { width: 340px; min-width: 340px; background: #fff; border-right: 1px solid #e0e0e0; display: flex; flex-direction: column; overflow-y: auto; z-index: 10; }
+.sidebar-header { padding: 20px 24px 16px; border-bottom: 1px solid #e8e8e8; }
+.sidebar-header h1 { font-size: 18px; font-weight: 700; color: #1a1a1a; }
+.sidebar-header .subtitle { font-size: 12px; color: #888; margin-top: 4px; }
+.sidebar-section { padding: 16px 24px; border-bottom: 1px solid #f0f0f0; }
+.sidebar-section h3 { font-size: 13px; font-weight: 600; color: #555; margin-bottom: 10px; text-transform: uppercase; letter-spacing: .5px; }
+
+/* Config table */
+.config-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.config-table td { padding: 5px 0; vertical-align: top; }
+.config-table .key { color: #888; white-space: nowrap; padding-right: 12px; font-family: "SF Mono", "Menlo", monospace; font-size: 11px; }
+.config-table .val { color: #1a1a1a; font-weight: 500; word-break: break-all; }
+
+/* Path input */
+.path-input-group { display: flex; gap: 6px; margin-top: 8px; }
+.path-input-group input { flex: 1; padding: 8px 10px; border: 1px solid #d0d0d0; border-radius: 4px; font-size: 12px; outline: none; transition: border .2s; }
+.path-input-group input:focus { border-color: #1565C0; }
+.path-input-group button { padding: 8px 14px; background: #1565C0; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; transition: background .2s; }
+.path-input-group button:hover { background: #0D47A1; }
+.path-input-group button:disabled { background: #bbb; cursor: not-allowed; }
+
+/* Search */
+.search-box { position: relative; }
+.search-box input { width: 100%; padding: 8px 10px 8px 30px; border: 1px solid #d0d0d0; border-radius: 4px; font-size: 12px; outline: none; transition: border .2s; }
+.search-box input:focus { border-color: #1565C0; }
+.search-box .search-icon { position: absolute; left: 9px; top: 9px; color: #aaa; font-size: 13px; }
+.search-stats { font-size: 11px; color: #888; margin-top: 6px; display: none; }
+
+/* Legend */
+.legend-list { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #555; }
+.legend-color { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+
+/* ===== Main Area ===== */
+.main-view { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.toolbar { padding: 10px 20px; background: #fff; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar button { padding: 6px 14px; border: 1px solid #d0d0d0; background: #fff; border-radius: 4px; cursor: pointer; font-size: 12px; color: #444; transition: all .15s; }
+.toolbar button:hover { background: #f5f5f5; border-color: #bbb; }
+.toolbar button.active { background: #1565C0; color: #fff; border-color: #1565C0; }
+.toolbar .separator { width: 1px; height: 20px; background: #e0e0e0; margin: 0 4px; }
+.toolbar .status { font-size: 11px; color: #888; margin-left: auto; }
+.tab-btn { padding: 6px 16px; border: 1px solid #d0d0d0; background: #fff; border-radius: 4px; cursor: pointer; font-size: 12px; color: #666; font-weight: 500; transition: all .15s; }
+.tab-btn:hover { background: #f5f5f5; }
+.tab-btn.active { background: #1565C0; color: #fff; border-color: #1565C0; }
+.hidden { display: none !important; }
+
+/* Flow diagram */
+.flow-stage { cursor: pointer; }
+.flow-stage:hover .flow-rect { filter: brightness(0.92); }
+.flow-rect { transition: filter .15s; }
+.flow-label { font-size: 12px; fill: #fff; font-weight: 600; pointer-events: none; }
+.flow-sublabel { font-size: 10px; fill: rgba(255,255,255,.7); pointer-events: none; }
+.flow-shape { font-size: 10px; fill: #666; pointer-events: none; }
+.flow-arrow { fill: none; stroke: #999; stroke-width: 2; marker-end: url(#arrowhead); }
+.flow-group-rect { fill: none; stroke: #90A4AE; stroke-width: 2; stroke-dasharray: 6,3; rx: 8; ry: 8; }
+.flow-group-label { font-size: 11px; fill: #546E7A; font-weight: 600; }
+.flow-note { font-size: 10px; fill: #999; font-style: italic; }
+.flow-breadcrumb { position: absolute; top: 8px; left: 12px; z-index: 5; display: flex; gap: 4px; align-items: center; font-size: 12px; }
+.flow-breadcrumb a { color: #1565C0; cursor: pointer; text-decoration: none; }
+.flow-breadcrumb a:hover { text-decoration: underline; }
+.flow-breadcrumb span { color: #999; }
+.flow-residual { fill: none; stroke: #bbb; stroke-width: 1.5; stroke-dasharray: 4,3; marker-end: url(#arrowheadGray); }
+
+/* Tree container */
+.tree-container { flex: 1; position: relative; overflow: hidden; background: #fafbfc; cursor: grab; }
+.tree-container:active { cursor: grabbing; }
+.tree-container svg { width: 100%; height: 100%; }
+
+/* Node styles */
+.node-group { cursor: pointer; }
+.node-group:hover .node-rect { filter: brightness(0.92); }
+.node-rect { transition: filter .15s; }
+.node-label { font-size: 11px; fill: #fff; font-weight: 500; pointer-events: none; }
+.node-label-sub { font-size: 9px; fill: rgba(255,255,255,.75); pointer-events: none; }
+.link { fill: none; stroke: #c0c0c0; stroke-width: 1.5px; }
+.link-highlighted { stroke: #1565C0; stroke-width: 2.5px; }
+
+/* Collapsed indicator */
+.collapsed-badge { font-size: 10px; fill: #666; pointer-events: none; text-anchor: middle; }
+
+/* Details panel */
+.details-panel { position: absolute; bottom: 24px; right: 24px; width: 320px; max-height: 50%; background: #fff; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,.12); overflow-y: auto; z-index: 20; display: none; }
+.details-panel.visible { display: block; }
+.details-header { padding: 12px 16px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: #fff; border-radius: 8px 8px 0 0; }
+.details-header h4 { font-size: 14px; color: #1a1a1a; }
+.details-header .close-btn { background: none; border: none; cursor: pointer; font-size: 18px; color: #999; padding: 0 4px; }
+.details-header .close-btn:hover { color: #333; }
+.details-body { padding: 12px 16px; }
+.details-body .param-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px; border-bottom: 1px solid #f5f5f5; }
+.details-body .param-key { color: #888; }
+.details-body .param-val { color: #1a1a1a; font-weight: 500; }
+
+/* Loading & error states */
+.loading-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.8); display: flex; align-items: center; justify-content: center; z-index: 30; }
+.loading-overlay.hidden { display: none; }
+.spinner { width: 36px; height: 36px; border: 3px solid #e0e0e0; border-top-color: #1565C0; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.error-toast { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: #D32F2F; color: #fff; padding: 10px 24px; border-radius: 6px; font-size: 13px; z-index: 40; display: none; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+
+.empty-state { display: flex; align-items: center; justify-content: center; height: 100%; color: #aaa; font-size: 14px; flex-direction: column; gap: 8px; }
+.empty-state .icon { font-size: 48px; opacity: .4; }
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="sidebar-header">
+    <h1>LLM 结构可视化</h1>
+    <p class="subtitle">交互式模型拓扑图</p>
+    <div class="path-input-group">
+      <input type="text" id="modelPath" placeholder="模型目录路径" value="/Users/suluner/.cache/modelscope/hub/models/Qwen/Qwen3-8B">
+      <button id="loadBtn">解析</button>
+    </div>
+  </div>
+  <div class="sidebar-section" id="configSection" style="display:none;">
+    <h3>模型配置</h3>
+    <table class="config-table" id="configTable"></table>
+  </div>
+  <div class="sidebar-section">
+    <h3>搜索模块</h3>
+    <div class="search-box">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="searchInput" placeholder="输入模块名称搜索...">
+    </div>
+    <div class="search-stats" id="searchStats"></div>
+  </div>
+  <div class="sidebar-section">
+    <h3>模块图例</h3>
+    <ul class="legend-list" id="legendList"></ul>
+  </div>
+</aside>
+
+<main class="main-view">
+  <div class="toolbar">
+    <button class="tab-btn active" data-tab="structure" id="tabStructure">结构拓扑图</button>
+    <button class="tab-btn" data-tab="flow" id="tabFlow">数据流转图</button>
+    <span class="separator"></span>
+    <button id="btnFit" title="适应窗口">适应窗口</button>
+    <button id="btnExpandAll" title="展开所有可折叠节点">展开全部</button>
+    <button id="btnCollapseAll" title="收起所有可折叠节点">收起全部</button>
+    <span class="separator"></span>
+    <span class="status" id="statusText">就绪</span>
+  </div>
+  <div class="tree-container" id="treeContainer">
+    <svg id="treeSvg"></svg>
+    <div class="empty-state" id="emptyState">
+      <span class="icon">🌲</span>
+      <span>输入模型目录路径并点击「解析」开始</span>
+    </div>
+    <div class="loading-overlay hidden" id="loadingOverlay"><div class="spinner"></div></div>
+    <div class="error-toast" id="errorToast"></div>
+    <div class="details-panel" id="detailsPanel">
+      <div class="details-header">
+        <h4 id="detailsTitle">模块详情</h4>
+        <button class="close-btn" id="detailsClose">×</button>
+      </div>
+      <div class="details-body" id="detailsBody"></div>
+    </div>
+  </div>
+  <div class="tree-container hidden" id="flowContainer">
+    <div id="flowBreadcrumb" class="flow-breadcrumb" style="display:none"></div>
+    <svg id="flowSvg"></svg>
+  </div>
+</main>
+
+<script>
+// ===== Constants =====
+const CATEGORY_COLORS = {
+  embedding: '#E65100',
+  attention: '#1565C0',
+  mlp: '#7B1FA2',
+  rmsnorm: '#00838F',
+  activation: '#D84315',
+  linear: '#2E7D32',
+  modulelist: '#546E7A',
+  decoderlayer: '#0277BD',
+  rotary: '#FF8F00',
+  root: '#B71C1C',
+  collapsed: '#90A4AE',
+  default: '#607D8B',
+  // AST-generated categories
+  hyperconnection: '#5C6BC0',
+  gating: '#F57C00',
+  expert: '#C2185B',
+  head: '#00897B',
+  kv_compression: '#6A1B9A',
+  rope: '#FF8F00',
+  tensor_manip: '#78909C',
+  linalg: '#2E7D32',
+  norm: '#00838F',
+  external_call: '#455A64',
+};
+
+function getNodeCategory(type, name) {
+  const t = (type || '').toLowerCase();
+  const n = (name || '').toLowerCase();
+  if (n === 'root') return 'root';
+  if (t.includes('embed')) return 'embedding';
+  if (t.includes('attention')) return 'attention';
+  if (t.includes('mlp')) return 'mlp';
+  if (t.includes('rmsnorm') || t.includes('layernorm')) return 'rmsnorm';
+  if (t.includes('silu') || t.includes('gelu') || t.includes('relu') || t.includes('act')) return 'activation';
+  if (t.includes('linear')) return 'linear';
+  if (t.includes('modulist')) return 'modulelist';
+  if (t.includes('decoder') || t.includes('layer')) return 'decoderlayer';
+  if (t.includes('rotary') || t.includes('rope')) return 'rotary';
+  return 'default';
+}
+
+function getNodeColor(type, name, isCollapsedRef) {
+  if (isCollapsedRef) return CATEGORY_COLORS.collapsed;
+  return CATEGORY_COLORS[getNodeCategory(type, name)] || CATEGORY_COLORS.default;
+}
+
+// ===== Legend =====
+function buildLegend() {
+  const items = [
+    { label: 'Embedding', color: CATEGORY_COLORS.embedding },
+    { label: 'Attention', color: CATEGORY_COLORS.attention },
+    { label: 'MLP', color: CATEGORY_COLORS.mlp },
+    { label: 'RMSNorm', color: CATEGORY_COLORS.rmsnorm },
+    { label: 'Linear / Proj', color: CATEGORY_COLORS.linear },
+    { label: 'Activation', color: CATEGORY_COLORS.activation },
+    { label: 'DecoderLayer', color: CATEGORY_COLORS.decoderlayer },
+    { label: 'RotaryEmb', color: CATEGORY_COLORS.rotary },
+    { label: '重复层(已折叠)', color: CATEGORY_COLORS.collapsed },
+  ];
+  const list = document.getElementById('legendList');
+  list.innerHTML = items.map(i => `
+    <li class="legend-item"><span class="legend-color" style="background:${i.color}"></span>${i.label}</li>
+  `).join('');
+}
+buildLegend();
+
+// ===== State =====
+let treeData = null;
+let rootNode = null;
+let configData = null;
+let svg, gMain, gLinks, gNodes;
+let treeLayout;
+let currentTransform = d3.zoomIdentity;
+let searchTerm = '';
+
+// Dimensions
+let containerWidth, containerHeight;
+const NODE_W = 175;
+const NODE_H = 36;
+const LEVEL_H = 130;
+const LEVEL_V = 14;
+
+// ===== DOM refs =====
+const $container = document.getElementById('treeContainer');
+const $svg = document.getElementById('treeSvg');
+const $empty = document.getElementById('emptyState');
+const $loading = document.getElementById('loadingOverlay');
+const $toast = document.getElementById('errorToast');
+const $details = document.getElementById('detailsPanel');
+const $detailsTitle = document.getElementById('detailsTitle');
+const $detailsBody = document.getElementById('detailsBody');
+const $configSection = document.getElementById('configSection');
+const $configTable = document.getElementById('configTable');
+const $searchInput = document.getElementById('searchInput');
+const $searchStats = document.getElementById('searchStats');
+const $status = document.getElementById('statusText');
+const $pathInput = document.getElementById('modelPath');
+const $loadBtn = document.getElementById('loadBtn');
+
+// ===== Initialize SVG =====
+function initSvg() {
+  $svg.innerHTML = '';
+  svg = d3.select('#treeSvg');
+  svg.on('click', function(e) {
+    // Click on empty space clears selection
+    if (e.target === this || e.target === document.getElementById('treeContainer')) {
+      hideDetails();
+    }
+  });
+
+  // Zoom behavior
+  const zoom = d3.zoom()
+    .scaleExtent([0.15, 3])
+    .on('zoom', (e) => {
+      currentTransform = e.transform;
+      gMain.attr('transform', e.transform);
+    });
+  svg.call(zoom);
+
+  gMain = svg.append('g');
+  gLinks = gMain.append('g').attr('class', 'links-group');
+  gNodes = gMain.append('g').attr('class', 'nodes-group');
+
+  treeLayout = d3.tree().nodeSize([NODE_H + LEVEL_V, LEVEL_H]);
+}
+
+// ===== Data Processing =====
+async function loadModel(path) {
+  $loading.classList.remove('hidden');
+  $toast.style.display = 'none';
+  $status.textContent = '解析中...';
+
+  try {
+    const resp = await fetch(`/api/model?path=${encodeURIComponent(path)}&include_graph=true`);
+    const data = await resp.json();
+    if (data.error) throw new Error(data.error);
+    return data;
+  } catch (err) {
+    $toast.textContent = '解析失败: ' + err.message;
+    $toast.style.display = 'block';
+    setTimeout(() => { $toast.style.display = 'none'; }, 4000);
+    $status.textContent = '错误';
+    return null;
+  } finally {
+    $loading.classList.add('hidden');
+  }
+}
+
+function transformData(treeJson) {
+  // Wrap in root node with special name
+  return {
+    name: 'root',
+    type: treeJson.name,
+    params: {},
+    children: treeJson.children,
+    isRoot: true,
+  };
+}
+
+// ===== Rendering =====
+function renderTree(root) {
+  rootNode = d3.hierarchy(root, d => d.children || null);
+  rootNode.x0 = 0;
+  rootNode.y0 = 0;
+
+  // Collapse all collapsedRef nodes initially
+  rootNode.descendants().forEach(d => {
+    if (d.data.collapsedRef || d.data.collapsed) {
+      if (d.children) {
+        d._children = d.children;
+        d.children = null;
+      }
+    }
+  });
+
+  update(rootNode);
+}
+
+function update(source) {
+  treeLayout(rootNode);
+
+  const nodes = rootNode.descendants();
+  const links = rootNode.links();
+
+  // Container dimensions
+  containerWidth = $container.clientWidth;
+  containerHeight = $container.clientHeight;
+
+  // Compute tree bounds for centering
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  nodes.forEach(d => {
+    if (d.x < minX) minX = d.x;
+    if (d.x > maxX) maxX = d.x;
+    if (d.y < minY) minY = d.y;
+    if (d.y > maxY) maxY = d.y;
+  });
+
+  const treeW = maxY - minY + NODE_W + 100;
+  const treeH = maxX - minX + NODE_H + 100;
+  const offsetY = (containerWidth - treeW) / 2 - minY + 50;
+  const offsetX = (containerHeight - treeH) / 2 - minX + 50;
+
+  // Links
+  const linkSel = gLinks.selectAll('path.link').data(links, d => d.source.data.name + '->' + d.target.data.name);
+  linkSel.exit().transition().duration(300).attr('stroke-opacity', 0).remove();
+
+  const linkEnter = linkSel.enter().append('path')
+    .attr('class', 'link')
+    .attr('stroke-opacity', 0);
+
+  linkSel.merge(linkEnter)
+    .transition().duration(500)
+    .attr('stroke-opacity', 1)
+    .attr('d', d => {
+      const sx = d.source.y + offsetY + NODE_W / 2;
+      const sy = d.source.x + offsetX + NODE_H / 2;
+      const tx = d.target.y + offsetY;
+      const ty = d.target.x + offsetX + NODE_H / 2;
+      return `M${sx},${sy} C${(sx+tx)/2},${sy} ${(sx+tx)/2},${ty} ${tx},${ty}`;
+    });
+
+  // Nodes
+  const nodeSel = gNodes.selectAll('g.node-group').data(nodes, d => d.data.name + (d.data.type || ''));
+
+  nodeSel.exit().transition().duration(300)
+    .attr('opacity', 0)
+    .remove();
+
+  const nodeEnter = nodeSel.enter().append('g')
+    .attr('class', 'node-group')
+    .attr('opacity', 0)
+    .style('cursor', d => (d.children || d._children) ? 'pointer' : 'default');
+
+  // Node rectangle
+  nodeEnter.append('rect')
+    .attr('class', 'node-rect')
+    .attr('width', NODE_W)
+    .attr('height', NODE_H)
+    .attr('rx', 5)
+    .attr('ry', 5);
+
+  // Main label
+  nodeEnter.append('text')
+    .attr('class', 'node-label')
+    .attr('x', 8)
+    .attr('y', NODE_H / 2 - 2)
+    .attr('dominant-baseline', 'central');
+
+  // Sub label (type or count)
+  nodeEnter.append('text')
+    .attr('class', 'node-label-sub')
+    .attr('x', 8)
+    .attr('y', NODE_H / 2 + 13)
+    .attr('dominant-baseline', 'central');
+
+  // Collapse/expand indicator
+  nodeEnter.append('text')
+    .attr('class', 'collapse-indicator')
+    .attr('x', NODE_W - 12)
+    .attr('y', NODE_H / 2)
+    .attr('text-anchor', 'middle')
+    .attr('dominant-baseline', 'central')
+    .attr('font-size', 10)
+    .attr('fill', 'rgba(255,255,255,0.8)');
+
+  // Merge and update
+  const nodeMerge = nodeSel.merge(nodeEnter);
+
+  nodeMerge.transition().duration(500)
+    .attr('opacity', 1)
+    .attr('transform', d => `translate(${d.y + offsetY}, ${d.x + offsetX})`);
+
+  nodeMerge.select('.node-rect')
+    .attr('fill', d => getNodeColor(d.data.type, d.data.name, d.data.collapsedRef))
+    .attr('stroke-dasharray', d => d.data.collapsedRef ? '5,3' : null);
+
+  nodeMerge.select('.node-label')
+    .text(d => {
+      if (d.data.collapsedRef && d.children == null) return `×${d.data.count} 相同层`;
+      return d.data.name;
+    });
+
+  nodeMerge.select('.node-label-sub')
+    .text(d => {
+      if (d.data.collapsedRef) {
+        return d.children ? `×${d.data.count} 层 - 代表性结构` : '点击展开代表性结构';
+      }
+      if (d.data.isRoot) return d.data.type;
+      const params = d.data.params || {};
+      const parts = [];
+      if (params.in_features != null) parts.push(`${params.in_features}→${params.out_features}`);
+      if (params.num_embeddings != null) parts.push(`vocab=${params.num_embeddings}`);
+      if (params.num_heads != null) parts.push(`heads=${params.num_heads}`);
+      if (params.head_dim != null) parts.push(`dim=${params.head_dim}`);
+      if (parts.length) return parts.join('  ');
+      return d.data.type;
+    });
+
+  nodeMerge.select('.collapse-indicator')
+    .text(d => {
+      if (d.data.collapsedRef && d.children == null && d._children != null) return '▶';
+      if (d.children) return '▼';
+      if (d._children) return '▶';
+      return '';
+    });
+
+  // Click handlers
+  nodeMerge.on('click', function(e, d) {
+    e.stopPropagation();
+    if (d.data.collapsedRef) {
+      // Expand collapsed ref groups
+      if (d.children) {
+        d._children = d.children;
+        d.children = null;
+      } else if (d._children) {
+        d.children = d._children;
+        d._children = null;
+      }
+      update(d);
+    } else if (d.children) {
+      d._children = d.children;
+      d.children = null;
+      update(d);
+    } else if (d._children) {
+      d.children = d._children;
+      d._children = null;
+      update(d);
+    }
+    showDetails(d);
+  });
+
+  // Hover effects
+  nodeMerge.on('mouseenter', function(e, d) {
+    if (d.data.collapsedRef) {
+      d3.select(this).select('.node-rect').attr('stroke', '#37474F').attr('stroke-width', 2);
+    }
+  });
+  nodeMerge.on('mouseleave', function(e, d) {
+    d3.select(this).select('.node-rect').attr('stroke', null).attr('stroke-width', null);
+  });
+
+  // Apply search highlights
+  applySearchHighlights();
+
+  $status.textContent = `共 ${nodes.length} 个模块`;
+}
+
+// ===== Search =====
+function applySearchHighlights() {
+  if (!searchTerm) {
+    gNodes.selectAll('.node-rect').attr('stroke', null).attr('stroke-width', null).attr('opacity', 1);
+    gLinks.selectAll('.link').classed('link-highlighted', false);
+    return;
+  }
+
+  const term = searchTerm.toLowerCase();
+  const matchedIds = new Set();
+
+  gNodes.selectAll('g.node-group').each(function(d) {
+    const name = (d.data.name || '').toLowerCase();
+    const type = (d.data.type || '').toLowerCase();
+    const match = name.includes(term) || type.includes(term);
+    if (match) {
+      matchedIds.add(d.data.name);
+      // Mark all ancestors
+      let anc = d.parent;
+      while (anc) {
+        matchedIds.add(anc.data.name);
+        anc = anc.parent;
+      }
+      // Mark all descendants
+      d.descendants().forEach(desc => matchedIds.add(desc.data.name));
+    }
+  });
+
+  gNodes.selectAll('g.node-group').each(function(d) {
+    const rect = d3.select(this).select('.node-rect');
+    if (matchedIds.has(d.data.name)) {
+      rect.attr('stroke', '#1565C0').attr('stroke-width', 2.5).attr('opacity', 1);
+    } else {
+      rect.attr('stroke', null).attr('stroke-width', null).attr('opacity', 0.3);
+    }
+  });
+
+  gLinks.selectAll('.link').each(function(d) {
+    const hl = matchedIds.has(d.source.data.name) && matchedIds.has(d.target.data.name);
+    d3.select(this).classed('link-highlighted', hl);
+  });
+
+  document.getElementById('searchStats').textContent = `匹配 ${matchedIds.size} 个模块`;
+  document.getElementById('searchStats').style.display = 'block';
+}
+
+$searchInput.addEventListener('input', function() {
+  searchTerm = this.value.trim();
+  if (!rootNode) return;
+  if (!searchTerm) {
+    document.getElementById('searchStats').style.display = 'none';
+  }
+  applySearchHighlights();
+});
+
+// ===== Details Panel =====
+function showDetails(d) {
+  $details.classList.add('visible');
+  $detailsTitle.textContent = d.data.name;
+  const params = d.data.params || {};
+  let html = `
+    <div class="param-row"><span class="param-key">类型</span><span class="param-val">${d.data.type || '-'}</span></div>
+  `;
+  if (d.data.count) {
+    html += `<div class="param-row"><span class="param-key">重复次数</span><span class="param-val">${d.data.count}</span></div>`;
+  }
+  for (const [k, v] of Object.entries(params)) {
+    if (v != null) {
+      const displayVal = Array.isArray(v) ? v.join(', ') : v;
+      html += `<div class="param-row"><span class="param-key">${k}</span><span class="param-val">${displayVal}</span></div>`;
+    }
+  }
+  if (d.children) {
+    html += `<div class="param-row"><span class="param-key">子模块</span><span class="param-val">${d.children.length} 个</span></div>`;
+  }
+  if (d._children) {
+    html += `<div class="param-row"><span class="param-key">子模块(已折叠)</span><span class="param-val">${d._children.length} 个</span></div>`;
+  }
+  $detailsBody.innerHTML = html;
+}
+
+function hideDetails() {
+  $details.classList.remove('visible');
+}
+
+document.getElementById('detailsClose').addEventListener('click', (e) => {
+  e.stopPropagation();
+  hideDetails();
+});
+
+// ===== Toolbar Buttons =====
+document.getElementById('btnFit').addEventListener('click', () => {
+  if (!rootNode) return;
+  const bounds = gMain.node().getBBox();
+  const fullW = containerWidth;
+  const fullH = containerHeight;
+  const scale = Math.min(fullW / bounds.width, fullH / bounds.height, 1.5) * 0.85;
+  const tx = (fullW - bounds.width * scale) / 2 - bounds.x * scale;
+  const ty = (fullH - bounds.height * scale) / 2 - bounds.y * scale;
+  svg.transition().duration(600).call(
+    d3.zoom().transform,
+    d3.zoomIdentity.translate(tx, ty).scale(scale)
+  );
+});
+
+document.getElementById('btnExpandAll').addEventListener('click', () => {
+  if (!rootNode) return;
+  rootNode.descendants().forEach(d => {
+    if (d._children && !d.data.collapsedRef) {
+      d.children = d._children;
+      d._children = null;
+    }
+    if (d._children && d.data.collapsedRef) {
+      d.children = d._children;
+      d._children = null;
+    }
+  });
+  update(rootNode);
+});
+
+document.getElementById('btnCollapseAll').addEventListener('click', () => {
+  if (!rootNode) return;
+  rootNode.descendants().forEach(d => {
+    if (d.children && d.depth > 1) {
+      d._children = d.children;
+      d.children = null;
+    }
+  });
+  update(rootNode);
+});
+
+// ===== Keyboard shortcuts =====
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideDetails();
+  if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+    e.preventDefault();
+    $searchInput.focus();
+  }
+});
+
+// ===== Resize handler =====
+window.addEventListener('resize', () => {
+  if (rootNode) update(rootNode);
+});
+
+// ===== Load Button =====
+$loadBtn.addEventListener('click', async function loadHandler() {
+  const path = $pathInput.value.trim();
+  if (!path) return;
+
+  $loadBtn.disabled = true;
+  const data = await loadModel(path);
+  $loadBtn.disabled = false;
+
+  if (!data) return;
+
+  rawModelData = data;
+  configData = data.config;
+  treeData = transformData(data.tree);
+  flowGraph = null;
+
+  // Show config
+  $configSection.style.display = 'block';
+  let configHtml = '';
+  for (const [k, v] of Object.entries(configData)) {
+    configHtml += `<tr><td class="key">${k}</td><td class="val">${JSON.stringify(v)}</td></tr>`;
+  }
+  $configTable.innerHTML = configHtml;
+
+  // Hide empty state, render tree
+  $empty.style.display = 'none';
+  initSvg();
+  renderTree(treeData);
+
+  // Auto-fit
+  setTimeout(() => document.getElementById('btnFit').click(), 600);
+
+  $status.textContent = `已加载: ${data.model_class}`;
+
+  // If flow tab active, render flow now
+  if (currentTab === 'flow') {
+    if (rawModelData.computation_graph) {
+      flowGraph = buildGenericFlow(rawModelData.computation_graph, rawModelData.config);
+    } else {
+      flowGraph = buildFlowGraph(rawModelData.tree, rawModelData.config, rawModelData.model_class);
+    }
+    initFlowSvg();
+    renderFlow();
+    setTimeout(() => fitFlowView(), 600);
+  }
+});
+
+// ===== Enter key triggers load =====
+$pathInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $loadBtn.click();
+});
+
+// ===== Tab Switching =====
+let currentTab = 'structure';
+let flowGraph = null;
+let rawModelData = null;
+let flowSvg, flowG, flowZoom;
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('treeContainer').classList.toggle('hidden', tab !== 'structure');
+  document.getElementById('flowContainer').classList.toggle('hidden', tab !== 'flow');
+  document.getElementById('btnFit').style.display = tab === 'flow' ? 'none' : '';
+  document.getElementById('btnExpandAll').style.display = tab === 'structure' ? '' : 'none';
+  document.getElementById('btnCollapseAll').style.display = tab === 'structure' ? '' : 'none';
+  if (tab === 'flow' && rawModelData && !flowGraph) {
+    if (rawModelData.computation_graph) {
+      flowGraph = buildGenericFlow(rawModelData.computation_graph, rawModelData.config);
+    } else {
+      flowGraph = buildFlowGraph(rawModelData.tree, rawModelData.config, rawModelData.model_class);
+    }
+    initFlowSvg();
+    renderFlow();
+    setTimeout(() => fitFlowView(), 500);
+  }
+}
+
+document.getElementById('tabStructure').addEventListener('click', () => switchTab('structure'));
+document.getElementById('tabFlow').addEventListener('click', () => switchTab('flow'));
+
+// ===== Expansion definitions: module → primitive ops =====
+const EXPANSIONS = {
+  rmsnorm: {
+    label: 'RMSNorm 展开',
+    ops: [
+      { id: 'pow2', op: 'pow', label: 'x²' },
+      { id: 'mean_r', op: 'mean', label: 'mean(-1)' },
+      { id: 'add_eps', op: 'add', label: '+ ε' },
+      { id: 'rsqrt', op: 'rsqrt', label: 'rsqrt(·)' },
+      { id: 'mul_rs', op: 'mul', label: 'x ⊗ rsqrt(·)' },
+      { id: 'mul_w', op: 'mul', label: '× weight' },
+    ],
+  },
+  linear: {
+    label: 'Linear 展开',
+    ops: [
+      { id: 'mm_w', op: 'mm', label: 'x @ Wᵀ' },
+      { id: 'add_b', op: 'add', label: '+ bias' },
+    ],
+  },
+  silu: {
+    label: 'SiLU 展开',
+    ops: [
+      { id: 'sigm_s', op: 'sigmoid', label: 'σ(x)' },
+      { id: 'mul_s', op: 'mul', label: 'x ⊗ σ(x)' },
+    ],
+  },
+  swiglu: {
+    label: 'SwiGLU 展开',
+    ops: [
+      { id: 'gate_mm', op: 'mm', label: 'gate: x @ Wgᵀ' },
+      { id: 'gate_silu', op: 'silu', label: 'SiLU(gate)', subExpandable: true },
+      { id: 'up_mm', op: 'mm', label: 'up: x @ Wuᵀ' },
+      { id: 'mul_gated', op: 'mul', label: 'SiLU(gate) ⊗ up' },
+      { id: 'down_mm', op: 'mm', label: 'down: @ Wdᵀ' },
+    ],
+  },
+  attention: {
+    label: 'Attention 展开',
+    ops: [
+      { id: 'q_proj_a', op: 'mm', label: 'Q = x @ Wqᵀ', subExpandable: true },
+      { id: 'k_proj_a', op: 'mm', label: 'K = x @ Wkᵀ', subExpandable: true },
+      { id: 'v_proj_a', op: 'mm', label: 'V = x @ Wvᵀ', subExpandable: true },
+      { id: 'qk_norm', op: 'rmsnorm', label: 'QK RMSNorm', subExpandable: true },
+      { id: 'rope_a', op: 'rope', label: 'RoPE(Q, K)' },
+      { id: 'qk_mm_a', op: 'mm', label: 'S = Q @ Kᵀ' },
+      { id: 'scale_a', op: 'div', label: 'S / √d' },
+      { id: 'softmax_a', op: 'softmax', label: 'softmax(S)' },
+      { id: 'attn_v_a', op: 'mm', label: 'A = softmax(S) @ V' },
+      { id: 'o_proj_a', op: 'mm', label: 'O = A @ Woᵀ', subExpandable: true },
+    ],
+  },
+  embedding: {
+    label: 'Embedding 展开',
+    ops: [
+      { id: 'gather_e', op: 'gather', label: 'gather(W_e, ids)' },
+    ],
+  },
+};
+
+// Op colors for primitive operations
+const OP_COLORS = {
+  'pow': '#BF360C', 'mean': '#5D4037', 'add': '#33691E', 'rsqrt': '#4A148C',
+  'mul': '#E65100', 'mm': '#0D47A1', 'sigmoid': '#880E4F', 'div': '#1A237E',
+  'softmax': '#004D40', 'rope': '#827717', 'gather': '#3E2723',
+  'silu': '#BF360C', 'rmsnorm': '#00838F',
+};
+
+// ===== Generic Flow Builder (from AST computation graph) =====
+function buildGenericFlow(compGraph, config) {
+  const D = config.hidden_size || 4096;
+  const V = config.vocab_size || 151936;
+  const N = config.num_hidden_layers || 36;
+  const pipeline = compGraph.pipeline || [];
+  const subGraphs = compGraph.sub_graphs || {};
+
+  const CX = 130, FW = 270, FH = 42, GAP = 20;
+  let cy = 20;
+  const nodes = [], edges = [];
+
+  function addNode(id, label, sub, color, shape, w, h, expandable, subGraphId) {
+    w = w || FW; h = h || FH;
+    const n = { id, x: CX - w/2, y: cy, w, h, label, sub, color, shape, expandable: !!expandable, subGraphId: subGraphId || null, expanded: false };
+    nodes.push(n);
+    if (nodes.length > 1 && nodes[nodes.length-2].id !== '_post_group') {
+      edges.push({ from: nodes[nodes.length-2].id, to: id });
+    }
+    cy += h + GAP;
+    return n;
+  }
+
+  // Color mapping from AST category
+  const catColor = (cat) => CATEGORY_COLORS[cat] || CATEGORY_COLORS.default;
+
+  // Map AST op_type to display shape
+  const shapeForStep = (step) => {
+    if (step.op_type === 'loop') return `[B, L, ${D}] ×${step.loop_count || N}`;
+    if (step.shape_out && step.shape_out !== '?') return step.shape_out;
+    if (step.op_type === 'tensor_op') return null;
+    return null;
+  };
+
+  const groupNodes = [], groupEdges = [];
+  let group = null;
+  let preGroupNode = null;
+
+  for (let i = 0; i < pipeline.length; i++) {
+    const step = pipeline[i];
+
+    // Handle loop steps as group
+    if (step.op_type === 'loop' && step.sub_graph_id) {
+      preGroupNode = nodes.length > 0 ? nodes[nodes.length-1] : null;
+      // Build group interior from sub-graph steps
+      const innerSteps = (subGraphs[step.sub_graph_id] && subGraphs[step.sub_graph_id].steps) || [];
+      const groupTop = cy + 6;
+      let gcy = groupTop + 28;
+      const innerNodes = [];
+
+      for (const istep of innerSteps) {
+        if (istep.op_type === 'assign' && istep.label === 'Return') continue;
+        const color = catColor(istep.category);
+        const w = 210, h = 34;
+        const gn = {
+          id: istep.id, x: CX - w/2 - 30, y: gcy, w, h,
+          label: istep.label,
+          sub: istep.detail || istep.target_class || '',
+          color, shape: null,
+          expandable: !!(istep.sub_graph_id),
+          subGraphId: istep.sub_graph_id || null,
+          expanded: false,
+        };
+        innerNodes.push(gn);
+        gcy += h + 12;
+      }
+      for (let j = 1; j < innerNodes.length; j++) {
+        groupEdges.push({ from: innerNodes[j-1].id, to: innerNodes[j].id });
+      }
+
+      const groupH = gcy - groupTop + 8;
+      const groupW = 310;
+      group = {
+        id: 'decoder_layer', x: CX - groupW/2 + 10, y: groupTop - 6, w: groupW, h: groupH,
+        collapsedH: 60,
+        label: `${step.label} ×${step.loop_count || N}`,
+        nodes: innerNodes, edges: groupEdges,
+        collapsed: false,
+        residualPairs: [],
+      };
+
+      // Add placeholder post-group node for edge routing
+      const postNode = { id: '_post_group', x: 0, y: 0, w: 0, h: 0 };
+      nodes.push(postNode);
+      cy = groupTop + groupH + GAP;
+      continue;
+    }
+
+    // Skip return / no-op steps
+    if (step.op_type === 'assign' && (step.label === 'Return' || !step.label)) continue;
+    if (!step.label && !step.detail) continue;
+
+    // Regular step → node
+    const color = catColor(step.category);
+    const shape = shapeForStep(step);
+    const label = step.label;
+    const sub = step.detail || step.target_class || '';
+    const expandable = !!(step.sub_graph_id);
+    const subGraphId = step.sub_graph_id || null;
+    const w = step.op_type === 'tensor_op' ? 200 : FW;
+    const h = step.op_type === 'tensor_op' ? 32 : FH;
+
+    addNode(step.id, label, sub, color, shape, w, h, expandable, subGraphId);
+  }
+
+  // Rebuild edges to skip _post_group
+  edges.length = 0;
+  for (let i = 1; i < nodes.length; i++) {
+    const prev = nodes[i-1], curr = nodes[i];
+    if (curr.id === '_post_group') continue;
+    let src = prev;
+    if (src.id === '_post_group') {
+      // Find the real previous node
+      for (let j = i-2; j >= 0; j--) {
+        if (nodes[j].id !== '_post_group') { src = nodes[j]; break; }
+      }
+    }
+    edges.push({ from: src.id, to: curr.id });
+  }
+
+  const containerW = FW + 80;
+  const containerH = cy + 20;
+
+  return { nodes, edges, group, containerW, containerH, config: { D, V, N, modelClass: compGraph.entry_class || 'LLM' }, subGraphs };
+}
+
+// ===== Flow Graph Builder (legacy, for models without computation_graph) =====
+function buildFlowGraph(tree, config, modelClass) {
+  const D = config.hidden_size || 4096;
+  const V = config.vocab_size || 151936;
+  const I = config.intermediate_size || 12288;
+  const N = config.num_hidden_layers || 36;
+  const nHeads = config.num_attention_heads || 32;
+  const nKV = config.num_key_value_heads || 8;
+
+  // Find top-level modules
+  const children = tree.children || [];
+  const findMod = (name) => children.find(c => c.name === name || c.name.startsWith(name));
+  const embed = findMod('embed');
+
+  // layersMod: find first decoder layer (handles both AutoModel flattened & synthetic wrapped formats)
+  let layersMod = children.find(c => c.name.startsWith('layers[') && !c.name.includes('..'));
+  if (!layersMod) {
+    const layersWrap = children.find(c => c.name === 'layers' || c.name === 'layers');
+    if (layersWrap && layersWrap.children) {
+      layersMod = layersWrap.children.find(c => c.name.startsWith('layers[') && !c.name.includes('..'));
+    }
+  }
+
+  const norm = findMod('norm');
+
+  // Infer layer internal structure (support both real type names and synthetic names)
+  let layerFlow = { preNorm: null, attn: null, postNorm: null, mlp: null, extras: [] };
+  if (layersMod && layersMod.children) {
+    for (const c of layersMod.children) {
+      const cn = c.name.toLowerCase();
+      const ct = (c.type || '').toLowerCase();
+      const isNorm = cn.includes('norm') || cn.includes('layernorm');
+      if (ct === 'hyperconnection') {
+        layerFlow.extras.push(c);
+      } else if ((cn.includes('input') || cn.includes('pre') || cn.includes('attn_norm')) && isNorm) {
+        layerFlow.preNorm = c;
+      } else if ((cn.includes('post') || cn.includes('output') || cn.includes('ffn_norm')) && isNorm) {
+        layerFlow.postNorm = c;
+      } else if ((cn.includes('attention') || cn.includes('attn') || ct === 'mla') && !isNorm) {
+        layerFlow.attn = c;
+      } else if (cn.includes('mlp') || cn.includes('ffn') || cn.includes('feed') || ct === 'moe' || ct === 'swiglu') {
+        layerFlow.mlp = c;
+      }
+    }
+  }
+
+  // Build nodes: vertical pipeline, centered at x=130
+  const CX = 130, FW = 270, FH = 42, GAP = 20;
+  let cy = 20;
+  const nodes = [], edges = [];
+
+  function addNode(id, label, sub, color, shape, w, h, expandable, expansionType) {
+    w = w || FW; h = h || FH;
+    const n = { id, x: CX - w/2, y: cy, w, h, label, sub, color, shape, expandable: !!expandable, expansionType: expansionType || null, expanded: false };
+    nodes.push(n);
+    if (nodes.length > 1) edges.push({ from: nodes[nodes.length-2].id, to: id });
+    cy += h + GAP;
+    return n;
+  }
+
+  // 1. Input
+  addNode('input', 'Input Tokens', 'Token IDs', '#546E7A', '[B, L]');
+  // 2. Embedding
+  const embName = embed ? embed.name : 'embed_tokens';
+  addNode('embed', 'Token Embedding', `${embName} (${V} × ${D})`, CATEGORY_COLORS.embedding, `[B, L] → [B, L, ${D}]`, null, null, true, 'embedding');
+  // 3. Decoder Layer group
+  const groupTop = cy + 6;
+  const groupNodes = [], groupEdges = [];
+  let gcy = groupTop + 28;
+
+  function addGroupNode(id, label, sub, color, shape, w, h, expandable, expansionType) {
+    w = w || 210; h = h || 34;
+    const n = { id, x: CX - w/2 - 30, y: gcy, w, h, label, sub, color, shape, expandable: !!expandable, expansionType: expansionType || null, expanded: false };
+    groupNodes.push(n);
+    gcy += h + 12;
+    return n;
+  }
+
+  const hasHC = !!(config.hc_mult > 0);
+
+  if (hasHC && layersMod && layersMod.children) {
+    // HC architecture: iterate layer children in order, building group nodes dynamically.
+    // Flow: hc_attn_pre → attn_norm → attn → hc_attn_post → hc_ffn_pre → ffn_norm → ffn → hc_ffn_post
+    // HC post nodes handle residual merging internally (no separate Add nodes).
+    layersMod.children.forEach(function(c) {
+      var cn = c.name.toLowerCase();
+      var ct = (c.type || '').toLowerCase();
+      var label, sub, color, expandable, expansionType, nodeId, nodeW;
+
+      if (ct === 'hyperconnection') {
+        nodeId = c.name;
+        var isPost = cn.includes('post');
+        label = isPost ? 'HC Post' : 'HC Pre';
+        sub = c.params && c.params.note || (isPost ? '1→hc_mult + residual' : 'hc_mult→1');
+        color = '#5C6BC0';
+        expandable = false;
+        expansionType = null;
+        nodeW = 200;
+      } else if (cn.includes('norm')) {
+        nodeId = cn.includes('ffn') ? 'post_norm' : 'pre_norm';
+        label = 'RMS Norm';
+        sub = c.name;
+        color = CATEGORY_COLORS.rmsnorm;
+        expandable = true;
+        expansionType = 'rmsnorm';
+        nodeW = null;
+      } else if (cn.includes('attn') && !cn.includes('norm')) {
+        nodeId = 'attn';
+        var attnType = ct === 'mla' ? 'MLA' : 'Attention';
+        var nKVstr = config.num_key_value_heads || nKV;
+        label = 'Self-Attention (' + attnType + ')';
+        sub = nHeads + 'Q-' + nKVstr + 'KV heads, dim=' + D;
+        color = CATEGORY_COLORS.attention;
+        expandable = true;
+        expansionType = 'attention';
+        nodeW = null;
+      } else if (cn.includes('ffn') || cn.includes('mlp') || ct === 'moe' || ct === 'swiglu') {
+        nodeId = 'mlp';
+        var mlpType = ct === 'moe' ? 'MoE' : 'SwiGLU';
+        var moeN = config.n_routed_experts || 0;
+        var moeTopk = config.num_experts_per_tok || 0;
+        label = mlpType + ' MLP';
+        sub = moeN > 0 ? (moeN + ' experts, top-' + moeTopk) : ('gate-SiLU(up) -> down (' + I + ')');
+        color = CATEGORY_COLORS.mlp;
+        expandable = true;
+        expansionType = 'swiglu';
+        nodeW = null;
+      } else {
+        return; // skip unrecognized
+      }
+      addGroupNode(nodeId, label, sub, color, null, nodeW, null, expandable, expansionType);
+    });
+  } else {
+    // Standard architecture: pre_norm → attn → add → post_norm → mlp → add
+    if (layerFlow.preNorm) {
+      addGroupNode('pre_norm', 'RMS Norm', layerFlow.preNorm.name, CATEGORY_COLORS.rmsnorm, `[B, L, ${D}]`, null, null, true, 'rmsnorm');
+    }
+    if (layerFlow.attn) {
+      const attnType = (layerFlow.attn.type || '').toLowerCase() === 'mla' ? 'MLA' : 'GQA';
+      const nKVstr = config.num_key_value_heads || nKV;
+      addGroupNode('attn', `Self-Attention (${attnType})`, `${nHeads}Q·${nKVstr}KV heads, dim=${D}`, CATEGORY_COLORS.attention, `[B, L, ${D}]`, null, null, true, 'attention');
+    }
+    addGroupNode('add_attn', 'Add', 'x = residual + Attn(norm(x))', OP_COLORS.add, null, 180, 30, false, null);
+    if (layerFlow.postNorm) {
+      addGroupNode('post_norm', 'RMS Norm', layerFlow.postNorm.name, CATEGORY_COLORS.rmsnorm, `[B, L, ${D}]`, null, null, true, 'rmsnorm');
+    }
+    if (layerFlow.mlp) {
+      const mlpType = (layerFlow.mlp.type || '').toLowerCase() === 'moe' ? 'MoE' : 'SwiGLU';
+      const moeN = config.n_routed_experts || 0;
+      const moeTopk = config.num_experts_per_tok || 0;
+      const mlpSub = moeN > 0 ? `${moeN} experts, top-${moeTopk}` : `gate·SiLU(up) → down (${I})`;
+      addGroupNode('mlp', `${mlpType} MLP`, mlpSub, CATEGORY_COLORS.mlp, `[B, L, ${D}] → [B, L, ${I}] → [B, L, ${D}]`, null, null, true, mlpType.toLowerCase() === 'moe' ? 'swiglu' : 'swiglu');
+    }
+    addGroupNode('add_mlp', 'Add', 'h = residual + MLP(norm(h))', OP_COLORS.add, null, 180, 30, false, null);
+
+    // HyperConnection nodes (legacy extras)
+    layerFlow.extras.forEach(function(hc) {
+      addGroupNode(hc.name, 'HyperConnection', hc.params && hc.params.note || 'HC', CATEGORY_COLORS.linear, null, 210, 28, false, null);
+    });
+  }
+
+  // Group edges
+  for (let i = 1; i < groupNodes.length; i++) {
+    groupEdges.push({ from: groupNodes[i-1].id, to: groupNodes[i].id });
+  }
+
+  const groupH = gcy - groupTop + 8;
+  const groupW = 310;
+  const collapsedH = 60; // height when collapsed
+  const group = {
+    id: 'decoder_layer', x: CX - groupW/2 + 10, y: groupTop - 6, w: groupW, h: groupH,
+    collapsedH, label: `Decoder Layer ×${N}`, nodes: groupNodes, edges: groupEdges,
+    collapsed: false,
+    residualPairs: hasHC ? [] : [
+      { from: 'pre_norm', to: 'add_attn' },
+      { from: 'post_norm', to: 'add_mlp' },
+    ],
+  };
+
+  // Add group entry/exit
+  const preGroupNode = nodes[nodes.length-1];
+  cy = groupTop + groupH + GAP;
+  const postGroupNode = { id: '_post_group', x: 0, y: 0, w: 0, h: 0 }; // placeholder
+
+  // 4. Final norm
+  const fnName = norm ? norm.name : 'norm';
+  const postGroup = addNode('final_norm', 'Final RMS Norm', fnName, CATEGORY_COLORS.rmsnorm, `[B, L, ${D}]`, null, null, true, 'rmsnorm');
+
+  // 5. LM Head
+  addNode('lm_head', 'LM Head', `lm_head (${D} → ${V})`, '#00897B', `[B, L, ${D}] → [B, L, ${V}]`, null, null, true, 'linear');
+
+  // 6. Output
+  addNode('output', 'Output Logits', 'next-token prediction', '#37474F', `[B, L, ${V}]`);
+
+  return { nodes, edges, group, containerW: FW + 80, containerH: cy + 20, config: { D, V, I, N, nHeads, nKV, modelClass } };
+}
+
+// ===== Flow Renderer =====
+function initFlowSvg() {
+  const $fsvg = document.getElementById('flowSvg');
+  $fsvg.innerHTML = '';
+  flowSvg = d3.select('#flowSvg');
+
+  // Arrowhead markers
+  const defs = flowSvg.append('defs');
+  defs.append('marker').attr('id', 'arrowhead').attr('viewBox', '0 0 10 8').attr('refX', 10).attr('refY', 4)
+    .attr('markerWidth', 8).attr('markerHeight', 6).attr('orient', 'auto')
+    .append('path').attr('d', 'M0,0 L10,4 L0,8 Z').attr('fill', '#999');
+  defs.append('marker').attr('id', 'arrowheadGray').attr('viewBox', '0 0 10 8').attr('refX', 10).attr('refY', 4)
+    .attr('markerWidth', 8).attr('markerHeight', 6).attr('orient', 'auto')
+    .append('path').attr('d', 'M0,0 L10,4 L0,8 Z').attr('fill', '#bbb');
+
+  flowZoom = d3.zoom().scaleExtent([0.2, 3]).on('zoom', (e) => flowG.attr('transform', e.transform));
+  flowSvg.call(flowZoom);
+  flowG = flowSvg.append('g');
+}
+
+function renderFlow() {
+  if (!flowGraph) return;
+  try { flowG.selectAll('*').remove(); }
+  catch(e) { console.error('renderFlow clear error:', e); return; }
+
+  const { nodes, edges, group } = flowGraph;
+  const OP_H = 20, OP_GAP = 4, NODE_GAP = 28, GROUP_INNER_GAP = 18;
+  const HEADER_H = 26, CONTAINER_PAD = 6;
+  const cw = document.getElementById('flowContainer').clientWidth;
+  const ch = document.getElementById('flowContainer').clientHeight;
+
+  // ---- Layout: compute dynamic Y positions ----
+  function getExpansionOps(n) {
+    // Returns {ops, label} for expanded child items, or null if not expanded/expandable
+    if (!n.expandable || !n.expanded) return null;
+    // Sub-graph expansion (from AST computation graph)
+    if (n.subGraphId && flowGraph.subGraphs && flowGraph.subGraphs[n.subGraphId]) {
+      var sg = flowGraph.subGraphs[n.subGraphId];
+      var ops = (sg.steps || []).filter(function(s) {
+        return !(s.op_type === 'assign' && s.label === 'Return');
+      }).map(function(s) {
+        return {
+          id: s.id, op: s.category || 'default',
+          label: s.label + (s.detail ? ': ' + s.detail : ''),
+          subExpandable: !!(s.sub_graph_id),
+          subGraphId: s.sub_graph_id || null,
+        };
+      });
+      return { ops: ops, label: sg.label || n.label };
+    }
+    // Legacy EXPANSIONS lookup
+    if (n.expansionType && EXPANSIONS[n.expansionType]) {
+      return EXPANSIONS[n.expansionType];
+    }
+    return null;
+  }
+
+  function expandedH(n) {
+    if (!n.expandable || !n.expanded) return 0;
+    var exp = getExpansionOps(n);
+    if (!exp || !exp.ops || exp.ops.length === 0) return 0;
+    var opsTotalH = exp.ops.length * OP_H + (exp.ops.length - 1) * OP_GAP;
+    return Math.max(0, HEADER_H + CONTAINER_PAD * 2 + opsTotalH - n.h);
+  }
+
+  function bottomY(n) { return n._ay + n.h + expandedH(n); }
+  function topY(n) { return n._ay; }
+
+  let curY = 20;
+
+  // Pre-group nodes (input, embed)
+  for (const n of nodes) {
+    if (group && n.y >= group.y) break;
+    n._ay = curY;
+    curY += n.h + NODE_GAP + expandedH(n);
+  }
+
+  // Group
+  let groupAY = curY + 6, groupAH = 0;
+  if (group) {
+    groupAY = curY + 6;
+    if (!group.collapsed) {
+      let gcy = groupAY + 28;
+      for (const gn of group.nodes) {
+        gn._ay = gcy;
+        gcy += gn.h + GROUP_INNER_GAP + expandedH(gn);
+      }
+      groupAH = gcy + 8 - groupAY;
+    } else {
+      groupAH = group.collapsedH;
+    }
+    group._ah = groupAH;
+    group._ay = groupAY;
+    curY = groupAY + groupAH + NODE_GAP;
+  }
+
+  // Post-group nodes (final_norm, lm_head, output)
+  const groupY = group ? group.y : Infinity;
+  for (const n of nodes) {
+    if (n.y <= groupY) continue;
+    n._ay = curY;
+    curY += n.h + NODE_GAP + expandedH(n);
+  }
+
+  const containerH = curY + 20;
+  const containerW = flowGraph.containerW;
+  const ox = Math.max(40, (cw - containerW) / 2);
+  const oy = Math.max(20, (ch - containerH) / 2);
+
+  // ---- Rendering helpers ----
+  function drawEdge(x1, y1, x2, y2, cls) {
+    flowG.append('path')
+      .attr('d', `M${x1},${y1} L${x2},${y2}`)
+      .attr('class', cls || 'flow-arrow');
+  }
+
+  function renderBox(g, n, nx, ny) {
+    var exp = getExpansionOps(n);
+    const isExpanded = !!(exp && exp.ops && exp.ops.length > 0);
+    if (isExpanded) {
+      const ops = exp.ops;
+      const opsTotalH = ops.length * OP_H + (ops.length - 1) * OP_GAP;
+      const containerH = HEADER_H + CONTAINER_PAD * 2 + opsTotalH;
+      // Dashed container border
+      g.append('rect')
+        .attr('x', nx).attr('y', ny)
+        .attr('width', n.w).attr('height', containerH)
+        .attr('rx', 6).attr('ry', 6)
+        .attr('fill', 'none')
+        .attr('stroke', n.color || '#666')
+        .attr('stroke-width', 2)
+        .attr('stroke-dasharray', '6,3');
+      // Header bar (filled, 2px inset)
+      g.append('rect')
+        .attr('x', nx + 2).attr('y', ny + 2)
+        .attr('width', n.w - 4).attr('height', HEADER_H - 2)
+        .attr('rx', 4).attr('ry', 4)
+        .attr('fill', n.color || '#666');
+      // Header label
+      g.append('text')
+        .attr('x', nx + 10).attr('y', ny + HEADER_H / 2)
+        .attr('dominant-baseline', 'central')
+        .attr('class', 'flow-label')
+        .text(n.label);
+      // Collapse indicator on header right
+      g.append('text')
+        .attr('x', nx + n.w - 16).attr('y', ny + HEADER_H / 2)
+        .attr('text-anchor', 'middle')
+        .attr('dominant-baseline', 'central')
+        .attr('font-size', 10)
+        .attr('fill', 'rgba(255,255,255,0.8)')
+        .attr('pointer-events', 'none')
+        .text('▼');
+    } else {
+      // Collapsed state (original flat rect)
+      g.append('rect').attr('x', nx).attr('y', ny)
+        .attr('width', n.w).attr('height', n.h)
+        .attr('rx', 5).attr('ry', 5)
+        .attr('class', 'flow-rect').attr('fill', n.color || '#666');
+      g.append('text').attr('x', nx + 8).attr('y', ny + n.h/2 - 2)
+        .attr('class', 'flow-label').text(n.label);
+      g.append('text').attr('x', nx + 8).attr('y', ny + n.h/2 + 13)
+        .attr('class', 'flow-sublabel').text(n.sub || '');
+      if (n.shape) {
+        g.append('text').attr('x', nx + n.w - 8).attr('y', ny + n.h/2)
+          .attr('text-anchor', 'end').attr('dominant-baseline', 'central')
+          .attr('class', 'flow-shape').text(n.shape);
+      }
+    }
+  }
+
+  function renderChildOps(n, nx, ny) {
+    var exp = getExpansionOps(n);
+    if (!exp || !exp.ops || exp.ops.length === 0) return;
+    const ops = exp.ops;
+    const innerX = nx + CONTAINER_PAD;
+    const innerW = n.w - CONTAINER_PAD * 2;
+    const startY = ny + HEADER_H + CONTAINER_PAD;
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      const opY = startY + i * (OP_H + OP_GAP);
+      const color = OP_COLORS[op.op] || CATEGORY_COLORS[op.op] || '#607D8B';
+      flowG.append('rect').attr('x', innerX).attr('y', opY)
+        .attr('width', innerW).attr('height', OP_H)
+        .attr('rx', 3).attr('ry', 3)
+        .attr('fill', color).attr('opacity', 0.88);
+      flowG.append('text').attr('x', innerX + innerW/2).attr('y', opY + OP_H/2)
+        .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+        .attr('font-size', 10).attr('fill', '#fff')
+        .text(op.label);
+      if (i === 0) {
+        drawEdge(nx + n.w/2, ny + HEADER_H, innerX + innerW/2, opY, 'flow-arrow');
+      } else {
+        const prevBot = startY + (i - 1) * (OP_H + OP_GAP) + OP_H;
+        drawEdge(innerX + innerW/2, prevBot, innerX + innerW/2, opY, 'flow-arrow');
+      }
+    }
+  }
+
+  function addExpandIndicator(n, nx, ny) {
+    if (!n.expandable || (!n.expansionType && !n.subGraphId)) return;
+    if (n.expanded) {
+      // Expanded: click target on header bar only
+      flowG.append('rect').attr('x', nx).attr('y', ny)
+        .attr('width', n.w).attr('height', HEADER_H)
+        .attr('fill', 'transparent')
+        .attr('pointer-events', 'all')
+        .style('cursor', 'pointer')
+        .on('click.flow', function(e) {
+          e.stopPropagation();
+          n.expanded = !n.expanded;
+          renderFlow();
+          setTimeout(function() { fitFlowView(); }, 350);
+        });
+    } else {
+      // Collapsed: indicator + full node click target
+      flowG.append('text')
+        .attr('x', nx + n.w - 14).attr('y', ny + n.h/2 - 2)
+        .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+        .attr('font-size', 9).attr('fill', 'rgba(255,255,255,0.8)')
+        .attr('pointer-events', 'none').text('▶');
+      flowG.append('rect').attr('x', nx).attr('y', ny)
+        .attr('width', n.w).attr('height', n.h)
+        .attr('fill', 'transparent')
+        .attr('pointer-events', 'all')
+        .style('cursor', 'pointer')
+        .on('click.flow', function(e) {
+          e.stopPropagation();
+          n.expanded = !n.expanded;
+          renderFlow();
+          setTimeout(function() { fitFlowView(); }, 350);
+        });
+    }
+  }
+
+  // ---- Render Group ----
+  if (group) {
+    // Build collapsed summary text from actual group nodes
+    var summaryParts = [];
+    for (var si = 0; si < group.nodes.length; si++) {
+      var sn = group.nodes[si];
+      if (sn.id === 'add_attn' || sn.id === 'add_mlp') continue;
+      summaryParts.push(sn.label);
+    }
+    var summaryText = summaryParts.join(' → ');
+
+    const gx = ox + group.x, gy = oy + groupAY, gw = group.w, gh = groupAH;
+
+    const bg = flowG.append('rect')
+      .attr('x', gx).attr('y', gy)
+      .attr('width', gw).attr('height', gh)
+      .attr('fill', '#eef1f3').attr('fill-opacity', 0.12)
+      .attr('stroke', '#90A4AE').attr('stroke-width', 2)
+      .attr('stroke-dasharray', '6,3')
+      .attr('rx', 8).attr('ry', 8)
+      .attr('pointer-events', 'all')
+      .style('cursor', 'pointer');
+
+    const indicator = group.collapsed ? '▶' : '▼';
+    flowG.append('text')
+      .attr('x', gx + gw - 16).attr('y', gy - 6)
+      .attr('text-anchor', 'middle').attr('class', 'flow-group-label')
+      .text(indicator).attr('pointer-events', 'none');
+
+    flowG.append('text')
+      .attr('x', gx + gw/2).attr('y', gy - 6)
+      .attr('text-anchor', 'middle').attr('class', 'flow-group-label')
+      .text(group.label + (group.collapsed ? ' — 点击展开' : ''))
+      .attr('pointer-events', 'none');
+
+    if (group.collapsed) {
+      const cbW = 240, cbH = 30;
+      const cbX = group.x + (group.w - cbW) / 2;
+      const cbY = group.y + (group.collapsedH - cbH) / 2;
+      flowG.append('rect')
+        .attr('x', ox + cbX).attr('y', oy + cbY)
+        .attr('width', cbW).attr('height', cbH)
+        .attr('rx', 5).attr('ry', 5)
+        .attr('fill', CATEGORY_COLORS.decoderlayer)
+        .attr('pointer-events', 'none');
+      flowG.append('text')
+        .attr('x', ox + cbX + cbW/2).attr('y', oy + cbY + cbH/2)
+        .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+        .attr('class', 'flow-label')
+        .attr('pointer-events', 'none')
+        .text(summaryText);
+    } else {
+      // Render group nodes
+      group.nodes.forEach(gn => {
+        const nx = ox + gn.x, ny = oy + gn._ay;
+        const ng = flowG.append('g').attr('class', 'flow-stage');
+        renderBox(ng, gn, nx, ny);
+        addExpandIndicator(gn, nx, ny);
+        renderChildOps(gn, nx, ny);
+      });
+
+      // Internal edges
+      for (let i = 1; i < group.nodes.length; i++) {
+        const sn = group.nodes[i-1], tn = group.nodes[i];
+        const sx = ox + sn.x + sn.w/2, sy = oy + bottomY(sn);
+        const tx = ox + tn.x + tn.w/2, ty = oy + topY(tn);
+        drawEdge(sx, sy, tx, ty, 'flow-arrow');
+      }
+
+      // Residual arcs: from norm nodes to their corresponding Add nodes
+      if (group.residualPairs) {
+        group.residualPairs.forEach(function(pair) {
+          const sn = group.nodes.find(function(gn) { return gn.id === pair.from; });
+          const tn = group.nodes.find(function(gn) { return gn.id === pair.to; });
+          if (!sn || !tn) return;
+          const sr = ox + sn.x + sn.w + 10, syr = oy + sn._ay + sn.h/2;
+          const tr = ox + tn.x + tn.w + 10, tyr = oy + tn._ay + tn.h/2;
+          flowG.append('path')
+            .attr('d', 'M' + sr + ',' + syr + ' C' + (sr+30) + ',' + ((syr+tyr)/2) + ' ' + (tr+30) + ',' + ((syr+tyr)/2) + ' ' + tr + ',' + tyr)
+            .attr('class', 'flow-residual');
+        });
+      }
+
+      // RoPE note
+      flowG.append('text')
+        .attr('x', ox + group.x + group.w + 14).attr('y', oy + groupAY + gh/2)
+        .attr('class', 'flow-note')
+        .attr('transform', `rotate(-90, ${ox + group.x + group.w + 14}, ${oy + groupAY + gh/2})`)
+        .text('RoPE 位置编码');
+    }
+
+    bg.on('click.flow', function(e) {
+      e.stopPropagation(); e.preventDefault();
+      group.collapsed = !group.collapsed;
+      renderFlow();
+      setTimeout(() => fitFlowView(), 350);
+    });
+
+    $status.textContent = `数据流: ${flowGraph.config.modelClass || 'LLM'} (Decoder ${group.collapsed ? '已收起' : '已展开'})`;
+  }
+
+  // ---- Render Main Nodes ----
+  nodes.forEach(n => {
+    if (n.id === '_post_group') return;
+    const nx = ox + n.x, ny = oy + n._ay;
+    const ng = flowG.append('g').attr('class', 'flow-stage');
+    renderBox(ng, n, nx, ny);
+    addExpandIndicator(n, nx, ny);
+    renderChildOps(n, nx, ny);
+  });
+
+  // ---- Main Edges ----
+  for (let i = 1; i < nodes.length; i++) {
+    const sn = nodes[i-1], tn = nodes[i];
+    if (sn.id === '_post_group' || tn.id === '_post_group') continue;
+
+    if (group) {
+      if (sn.id === 'embed') {
+        const sx = ox + sn.x + sn.w/2, sy = oy + bottomY(sn);
+        drawEdge(sx, sy, ox + group.x + group.w/2, oy + groupAY, 'flow-arrow');
+      }
+      if (tn.id === 'final_norm') {
+        drawEdge(ox + group.x + group.w/2, oy + groupAY + groupAH, ox + tn.x + tn.w/2, oy + topY(tn), 'flow-arrow');
+      }
+      if (sn.id !== 'embed' && tn.id !== 'final_norm') {
+        const sx = ox + sn.x + sn.w/2, sy = oy + bottomY(sn);
+        const tx = ox + tn.x + tn.w/2, ty = oy + topY(tn);
+        drawEdge(sx, sy, tx, ty, 'flow-arrow');
+      }
+    } else {
+      const sx = ox + sn.x + sn.w/2, sy = oy + bottomY(sn);
+      const tx = ox + tn.x + tn.w/2, ty = oy + topY(tn);
+      drawEdge(sx, sy, tx, ty, 'flow-arrow');
+    }
+  }
+}
+
+function fitFlowView() {
+  if (!flowG) return;
+  const bounds = flowG.node().getBBox();
+  if (bounds.width === 0) return;
+  const cw = document.getElementById('flowContainer').clientWidth;
+  const ch = document.getElementById('flowContainer').clientHeight;
+  const scale = Math.min(cw / bounds.width, ch / bounds.height, 1.2) * 0.9;
+  const tx = (cw - bounds.width * scale) / 2 - bounds.x * scale;
+  const ty = (ch - bounds.height * scale) / 2 - bounds.y * scale;
+  flowSvg.transition().duration(600).call(
+    d3.zoom().transform,
+    d3.zoomIdentity.translate(tx, ty).scale(scale)
+  );
+}
+
+// ===== Auto-load if path prefilled =====
+if ($pathInput.value.trim()) {
+  setTimeout(() => $loadBtn.click(), 200);
+}
+</script>
+</body>
+</html>
